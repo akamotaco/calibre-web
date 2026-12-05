@@ -63,6 +63,49 @@
   </form>
   </div>
 {% endif %}
+
+{% if not config.config_use_google_drive and (data_files|length > 0 or (current_user.role_upload() and g.allow_upload)) %}
+  <div class="text-center more-stuff" id="extra-data-files-section">
+    <h4>{{ _('Extra Files') }} (data/)</h4>
+    {% if data_files|length > 0 %}
+      <ul class="list-group text-left" style="margin-bottom: 10px;">
+        {% for df in data_files %}
+          <li class="list-group-item" style="display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; word-break: break-all;">
+            <a href="{{ url_for('web.download_data_file', book_id=book.id, filename=df.name) }}" title="{{ df.name }}">
+              <span class="glyphicon glyphicon-file"></span> {{ df.name }}
+              <small class="text-muted">({{ df.size|filesizeformat }})</small>
+            </a>
+            {% if current_user.role_delete_books() %}
+              <form action="{{ url_for('edit-book.delete_data_file', book_id=book.id) }}" method="post" style="margin: 0; flex-shrink: 0;"
+                    onsubmit="return confirm('{{ _('Delete') }}: ' + this.dataset.filename + '?');" data-filename="{{ df.name }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="filename" value="{{ df.name }}">
+                <button type="submit" class="btn btn-danger btn-xs" title="{{ _('Delete') }}">
+                  <span class="glyphicon glyphicon-trash"></span>
+                </button>
+              </form>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="text-muted small">{{ _('No extra files') }}</p>
+    {% endif %}
+    {% if current_user.role_upload() and g.allow_upload %}
+    <form id="form-upload-data" action="{{ url_for('edit-book.upload_data_files', book_id=book.id) }}" data-title="{{_('Uploading...')}}" data-footer="{{_('Close')}}" data-failed="{{_('Error')}}" data-message="{{_('Upload done, processing, please wait...')}}" method="post" enctype="multipart/form-data">
+      <div class="text-center">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div role="group" aria-label="Upload extra data files">
+          <label class="btn btn-info btn-file" for="btn-upload-data">
+            <span class="glyphicon glyphicon-upload"></span> {{ _('Upload Extra Files') }}
+          </label>
+          <input id="btn-upload-data" name="btn-upload-data" type="file" style="display: none;" accept="{% for format in accept %}.{% if format != ''%}{{format}}{% else %}*{% endif %}{{ ',' if not loop.last }}{% endfor %}" multiple>
+        </div>
+      </div>
+    </form>
+    {% endif %}
+  </div>
+{% endif %}
 </div>
 <form role="form" action="{{ url_for('edit-book.edit_book', book_id=book.id) }}" method="post" enctype="multipart/form-data" id="book_edit_frm">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

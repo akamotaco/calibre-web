@@ -149,6 +149,10 @@ $("#btn-upload-format").change(function() {
     $("#form-upload-format").submit();
 });
 
+$("#btn-upload-data").change(function() {
+    $("#form-upload-data").submit();
+});
+
 
 $("#form-upload").uploadprogress({
     redirect_url: getPath() + "/",
@@ -164,6 +168,14 @@ $("#form-upload-format").uploadprogress({
     modalTitle: $("#form-upload-format").data("title"),
     modalFooter: $("#form-upload-format").data("footer"),
     modalTitleFailed: $("#form-upload-format").data("failed")
+});
+
+$("#form-upload-data").uploadprogress({
+    redirect_url: getPath() + "/",
+    uploadedMsg: $("#form-upload-data").data("message"),
+    modalTitle: $("#form-upload-data").data("title"),
+    modalFooter: $("#form-upload-data").data("footer"),
+    modalTitleFailed: $("#form-upload-data").data("failed")
 });
 
 $(document).ready(function() {

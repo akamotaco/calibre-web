@@ -397,6 +397,7 @@ input.pill:not(:checked) + label .glyphicon { display: none; }
 .padded-bottom { margin-bottom: 15px; }
 .upload-format-input-text { display: initial; }
 #btn-upload-format { display: none; }
+#btn-upload-data { display: none; }
 .upload-cover-input-text { display: initial; }
 #btn-upload-cover { display: none; }
 

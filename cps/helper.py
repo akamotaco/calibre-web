@@ -368,14 +368,19 @@ def delete_book_file(book, calibrepath, book_format=None):
             if os.path.isdir(path):
                 try:
                     for root, folders, files in os.walk(path):
-                        for f in files:
-                            os.unlink(os.path.join(root, f))
-                        if len(folders):
+                        rel_root = os.path.relpath(root, path)
+                        if rel_root == ".":
+                            unexpected = [d for d in folders if d.lower() != "data"]
+                        else:
+                            unexpected = folders
+                        if unexpected:
                             log.warning("Deleting book {} failed, path {} has subfolders: {}".format(book.id,
-                                        book.path, folders))
+                                        book.path, unexpected))
                             return True, _("Deleting bookfolder for book %(id)s failed, path has subfolders: %(path)s",
                                            id=book.id,
                                            path=book.path)
+                        for f in files:
+                            os.unlink(os.path.join(root, f))
                     shutil.rmtree(path)
                 except (IOError, OSError) as ex:
                     log.error("Deleting book %s failed: %s", book.id, ex)
@@ -553,8 +558,11 @@ def move_files_on_change(calibre_path, new_author_dir, new_titledir, localbook, 
                 log.info("Moving title: %s into existing: %s", path, new_path)
                 # Take all files and subfolder from old path (strange command)
                 for dir_name, __, file_list in os.walk(path):
+                    dst_dir = new_path + dir_name[len(path):]
+                    if file_list and not os.path.exists(dst_dir):
+                        os.makedirs(dst_dir, exist_ok=True)
                     for file in file_list:
-                        shutil.move(os.path.join(dir_name, file), os.path.join(new_path + dir_name[len(path):], file))
+                        shutil.move(os.path.join(dir_name, file), os.path.join(dst_dir, file))
             if not os.listdir(os.path.split(path)[0]):
                 try:
                     shutil.rmtree(os.path.split(path)[0])
@@ -1153,3 +1161,149 @@ def set_all_metadata_dirty():
                                               set_dirty=True,
                                               task_message=N_("Queue all books for metadata backup")),
                      hidden=False)
+
+
+# ################################# Calibre Extra Data Files (data/ subfolder) #################################
+
+_EXTRA_DATA_SUBDIR = "data"
+_WINDOWS_RESERVED_NAMES = {
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+}
+
+
+def sanitize_extra_filename(filename):
+    if not filename:
+        return ""
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r'[\x00-\x1f<>:"/\\|?*]', "_", name).strip().rstrip(".")
+    if not name or name in (".", ".."):
+        return ""
+    stem = name.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        name = "_" + name
+    return name[:200]
+
+
+def get_book_data_dir(book):
+    if not book or not book.path or config.config_use_google_drive:
+        return None
+    base_dir = os.path.realpath(config.get_book_path())
+    book_dir = os.path.realpath(os.path.join(base_dir, book.path))
+    try:
+        if os.path.commonpath([base_dir, book_dir]) != base_dir or book_dir == base_dir:
+            return None
+    except ValueError:
+        return None
+    return os.path.join(book_dir, _EXTRA_DATA_SUBDIR)
+
+
+def resolve_extra_data_file(book, filename):
+    data_dir = get_book_data_dir(book)
+    if not data_dir or not filename:
+        return None, None
+    if "/" in filename or "\\" in filename or filename in (".", ".."):
+        return None, None
+    real_data_dir = os.path.realpath(data_dir)
+    target_path = os.path.realpath(os.path.join(real_data_dir, filename))
+    try:
+        if os.path.commonpath([real_data_dir, target_path]) != real_data_dir:
+            return None, None
+    except ValueError:
+        return None, None
+    if os.path.dirname(target_path) != real_data_dir:
+        return None, None
+    return real_data_dir, target_path
+
+
+def list_book_data_files(book):
+    data_dir = get_book_data_dir(book)
+    if not data_dir or not os.path.isdir(data_dir):
+        return []
+    result = []
+    try:
+        with os.scandir(data_dir) as it:
+            for entry in it:
+                if entry.is_file(follow_symlinks=False):
+                    stat = entry.stat(follow_symlinks=False)
+                    ext = os.path.splitext(entry.name)[1].lstrip(".").upper()
+                    result.append({
+                        "name": entry.name,
+                        "size": stat.st_size,
+                        "ext": ext,
+                    })
+    except OSError as ex:
+        log.error("Failed to list extra data files for book %s: %s", getattr(book, "id", "?"), ex)
+        return []
+    result.sort(key=lambda item: item["name"].lower())
+    return result
+
+
+def save_book_data_file(book, file_storage, allowed_extensions=None):
+    data_dir = get_book_data_dir(book)
+    if not data_dir:
+        return None, _("Extra data files are only supported for local Calibre libraries")
+    clean_name = sanitize_extra_filename(getattr(file_storage, "filename", ""))
+    if not clean_name:
+        return None, _("Invalid filename")
+    if allowed_extensions and allowed_extensions != [""] and "" not in allowed_extensions:
+        if "." not in clean_name:
+            return None, _("File to be uploaded must have an extension")
+        file_ext = clean_name.rsplit(".", 1)[-1].lower()
+        if file_ext not in allowed_extensions:
+            return None, _("File extension '%(ext)s' is not allowed to be uploaded to this server", ext=file_ext)
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+    except OSError as ex:
+        log.error("Failed to create data directory %s: %s", data_dir, ex)
+        return None, _("Failed to create path %(path)s (Permission denied).", path=data_dir)
+
+    stem, ext = os.path.splitext(clean_name)
+    candidate = clean_name
+    counter = 1
+    while os.path.exists(os.path.join(data_dir, candidate)):
+        candidate = "{} ({}){}".format(stem, counter, ext)
+        counter += 1
+
+    real_data_dir, target_path = resolve_extra_data_file(book, candidate)
+    if not target_path:
+        return None, _("Invalid filename")
+    try:
+        file_storage.save(target_path)
+    except OSError as ex:
+        log.error("Failed to store extra data file %s: %s", target_path, ex)
+        return None, _("Failed to store file %(file)s.", file=candidate)
+    return candidate, None
+
+
+def delete_book_data_file(book, filename):
+    real_data_dir, target_path = resolve_extra_data_file(book, filename)
+    if not target_path or not os.path.isfile(target_path):
+        return False, _("File not found")
+    try:
+        os.remove(target_path)
+        if os.path.isdir(real_data_dir) and not os.listdir(real_data_dir):
+            os.rmdir(real_data_dir)
+    except OSError as ex:
+        log.error("Failed to delete extra data file %s: %s", target_path, ex)
+        return False, _("Failed to delete file %(file)s: %(error)s", file=filename, error=str(ex))
+    return True, None
+
+
+def download_book_data_file(book, filename):
+    real_data_dir, target_path = resolve_extra_data_file(book, filename)
+    if not target_path or not os.path.isfile(target_path):
+        abort(404)
+    actual_name = os.path.basename(target_path)
+    ascii_fallback = unidecode.unidecode(actual_name).replace('"', "'")
+    if not ascii_fallback.strip():
+        ascii_fallback = "download" + os.path.splitext(actual_name)[1]
+    utf8_quoted = quote(actual_name)
+    response = make_response(send_from_directory(real_data_dir, actual_name))
+    response.headers["Content-Disposition"] = (
+        'attachment; filename="{}"; filename*=UTF-8\'\'{}'.format(ascii_fallback, utf8_quoted)
+    )
+    log.info("Downloading extra data file: '%s' by %s - %s", target_path,
+             current_user.name, request.headers.get("X-Forwarded-For", request.remote_addr))
+    return response

@@ -102,6 +102,55 @@ def edit_book(book_id):
     return do_edit_book(book_id)
 
 
+@editbook.route("/admin/book/<int:book_id>/data/upload", methods=["POST"])
+@login_required_if_no_ano
+@edit_required
+@upload_required
+def upload_data_files(book_id):
+    book = calibre_db.get_filtered_book(book_id, allow_show_archived=True)
+    if not book:
+        flash(_("Oops! Selected book is unavailable. File does not exist or is not accessible"), category="error")
+        return make_response(jsonify({"location": url_for("web.index")}))
+    requested_files = request.files.getlist("btn-upload-data")
+    allowed_extensions = [ext.strip().lower() for ext in config.config_upload_formats.split(',')]
+    saved_names = []
+    for requested_file in requested_files:
+        if not requested_file or not requested_file.filename:
+            continue
+        if config.config_check_extensions and allowed_extensions != [''] and '' not in allowed_extensions:
+            if not validate_mime_type(requested_file, allowed_extensions):
+                flash(_("File type isn't allowed to be uploaded to this server"), category="error")
+                continue
+        saved_name, err = helper.save_book_data_file(book, requested_file, allowed_extensions=allowed_extensions)
+        if err:
+            flash(err, category="error")
+        else:
+            saved_names.append(saved_name)
+    if saved_names:
+        flash(_("Added extra file(s): %(files)s", files=", ".join(saved_names)), category="success")
+    resp = {"location": url_for('edit-book.show_edit_book', book_id=book_id)}
+    return make_response(jsonify(resp))
+
+
+@editbook.route("/admin/book/<int:book_id>/data/delete", methods=["POST"])
+@login_required_if_no_ano
+@edit_required
+def delete_data_file(book_id):
+    if not current_user.role_delete_books():
+        abort(403)
+    book = calibre_db.get_filtered_book(book_id, allow_show_archived=True)
+    if not book:
+        flash(_("Oops! Selected book is unavailable. File does not exist or is not accessible"), category="error")
+        return redirect(url_for("web.index"))
+    filename = request.form.get("filename", "")
+    ok, err = helper.delete_book_data_file(book, filename)
+    if ok:
+        flash(_("Deleted extra file: %(file)s", file=filename), category="success")
+    else:
+        flash(err or _("File not found"), category="error")
+    return redirect(url_for('edit-book.show_edit_book', book_id=book_id))
+
+
 @editbook.route("/upload", methods=["POST"])
 @login_required_if_no_ano
 @upload_required
@@ -1205,7 +1254,8 @@ def render_edit_book(book_id):
                                  title=_("edit metadata"), page="editbook",
                                  conversion_formats=allowed_conversion_formats,
                                  config=config,
-                                 source_formats=valid_source_formats)
+                                 source_formats=valid_source_formats,
+                                 data_files=helper.list_book_data_files(book))
 
 
 def edit_book_ratings(to_save, book):
@@ -1479,6 +1529,18 @@ def upload_book_formats(requested_files, book, book_id, no_cover=True):
             else:
                 flash(_('File to be uploaded must have an extension'), category="error")
                 error = True
+                continue
+
+            # If format already exists, store as Calibre extra data file (data/) instead of overwriting
+            if not config.config_use_google_drive and calibre_db.get_book_format(book_id, file_ext.upper()):
+                saved_name, err = helper.save_book_data_file(book, requested_file, allowed_extensions=allowed_extensions)
+                if err:
+                    flash(err, category="error")
+                    error = True
+                else:
+                    log.info("Book format %s already exists; stored '%s' in data/ folder", file_ext.upper(), saved_name)
+                    flash(_("Format %(ext)s already exists; saved '%(file)s' as an extra file (data/)",
+                            ext=file_ext.upper(), file=saved_name), category="success")
                 continue
 
             file_name = book.path.rsplit('/', 1)[-1]
