@@ -95,6 +95,11 @@
     <form id="form-upload-data" action="{{ url_for('edit-book.upload_data_files', book_id=book.id) }}" data-title="{{_('Uploading...')}}" data-footer="{{_('Close')}}" data-failed="{{_('Error')}}" data-message="{{_('Upload done, processing, please wait...')}}" method="post" enctype="multipart/form-data">
       <div class="text-center">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="checkbox" style="margin: 6px 0;">
+          <label>
+            <input type="checkbox" name="overwrite_data" id="overwrite-data"> {{ _('Overwrite existing file') }}
+          </label>
+        </div>
         <div role="group" aria-label="Upload extra data files">
           <label class="btn btn-info btn-file" for="btn-upload-data">
             <span class="glyphicon glyphicon-upload"></span> {{ _('Upload Extra Files') }}

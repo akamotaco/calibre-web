@@ -1240,7 +1240,7 @@ def list_book_data_files(book):
     return result
 
 
-def save_book_data_file(book, file_storage, allowed_extensions=None):
+def save_book_data_file(book, file_storage, allowed_extensions=None, overwrite=False):
     data_dir = get_book_data_dir(book)
     if not data_dir:
         return None, _("Extra data files are only supported for local Calibre libraries")
@@ -1259,22 +1259,17 @@ def save_book_data_file(book, file_storage, allowed_extensions=None):
         log.error("Failed to create data directory %s: %s", data_dir, ex)
         return None, _("Failed to create path %(path)s (Permission denied).", path=data_dir)
 
-    stem, ext = os.path.splitext(clean_name)
-    candidate = clean_name
-    counter = 1
-    while os.path.exists(os.path.join(data_dir, candidate)):
-        candidate = "{} ({}){}".format(stem, counter, ext)
-        counter += 1
-
-    real_data_dir, target_path = resolve_extra_data_file(book, candidate)
+    real_data_dir, target_path = resolve_extra_data_file(book, clean_name)
     if not target_path:
         return None, _("Invalid filename")
+    if os.path.exists(target_path) and not overwrite:
+        return None, _("Extra file '%(file)s' already exists. Enable overwrite to replace it.", file=clean_name)
     try:
         file_storage.save(target_path)
     except OSError as ex:
         log.error("Failed to store extra data file %s: %s", target_path, ex)
-        return None, _("Failed to store file %(file)s.", file=candidate)
-    return candidate, None
+        return None, _("Failed to store file %(file)s.", file=clean_name)
+    return clean_name, None
 
 
 def delete_book_data_file(book, filename):

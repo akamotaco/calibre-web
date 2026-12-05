@@ -112,6 +112,7 @@ def upload_data_files(book_id):
         flash(_("Oops! Selected book is unavailable. File does not exist or is not accessible"), category="error")
         return make_response(jsonify({"location": url_for("web.index")}))
     requested_files = request.files.getlist("btn-upload-data")
+    overwrite = request.form.get("overwrite_data") in ("on", "true", "1")
     allowed_extensions = [ext.strip().lower() for ext in config.config_upload_formats.split(',')]
     saved_names = []
     for requested_file in requested_files:
@@ -121,7 +122,9 @@ def upload_data_files(book_id):
             if not validate_mime_type(requested_file, allowed_extensions):
                 flash(_("File type isn't allowed to be uploaded to this server"), category="error")
                 continue
-        saved_name, err = helper.save_book_data_file(book, requested_file, allowed_extensions=allowed_extensions)
+        saved_name, err = helper.save_book_data_file(
+            book, requested_file, allowed_extensions=allowed_extensions, overwrite=overwrite
+        )
         if err:
             flash(err, category="error")
         else:
