@@ -743,14 +743,16 @@ def do_edit_book(book_id, upload_formats=None):
             if to_save["cover_url"].endswith('/static/generic_cover.jpg'):
                 book.has_cover = 0
             else:
-                result, error = helper.save_cover_from_url(to_save["cover_url"].strip(), book.path)
+                result, message = helper.save_cover_from_url(to_save["cover_url"].strip(), book.path)
                 if result is True:
                     book.has_cover = 1
                     modify_date = True
+                    if message:
+                        flash(message, category="warning")
                     helper.replace_cover_thumbnail_cache(book.id)
                 else:
                     edit_error = True
-                    flash(error, category="error")
+                    flash(message, category="error")
 
         # Add default series_index to book
         modify_date |= edit_book_series_index(to_save.get("series_index"), book)
@@ -1613,6 +1615,8 @@ def upload_cover(cover_request, book):
                 return False
             ret, message = helper.save_cover(requested_file, book.path)
             if ret is True:
+                if message:
+                    flash(message, category="warning")
                 helper.replace_cover_thumbnail_cache(book.id)
                 return True
             else:

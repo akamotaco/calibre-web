@@ -78,6 +78,15 @@ except (ImportError, RuntimeError) as e:
     log.debug('Cannot import Image, generating covers from non jpg files will not work: %s', e)
     use_IM = False
     MissingDelegateError = BaseException
+    BlobError = BaseException
+
+try:
+    from PIL import Image as PilImage, UnidentifiedImageError
+    use_PIL = True
+except ImportError:
+    PilImage = None
+    UnidentifiedImageError = OSError
+    use_PIL = False
 
 
 # Convert existing book entry to new format
@@ -869,8 +878,11 @@ def save_cover_from_filestorage(filepath, saved_filename, img):
             log.error("Failed to create path for cover")
             return False, _("Failed to create path for cover")
     try:
-        # upload of jpg file without wand
-        if isinstance(img, requests.Response):
+        # upload of raw bytes (e.g. Pillow-converted JPEG) or jpg file without wand
+        if isinstance(img, (bytes, bytearray)):
+            with open(os.path.join(filepath, saved_filename), 'wb') as f:
+                f.write(img)
+        elif isinstance(img, requests.Response):
             with open(os.path.join(filepath, saved_filename), 'wb') as f:
                 f.write(img.content)
         else:
@@ -887,9 +899,31 @@ def save_cover_from_filestorage(filepath, saved_filename, img):
     return True, None
 
 
+def _convert_cover_with_pillow(raw_bytes):
+    with PilImage.open(io.BytesIO(raw_bytes)) as pil_img:
+        orig_fmt = (pil_img.format or "UNKNOWN").upper()
+        if orig_fmt == "JPEG":
+            return raw_bytes, None
+        if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
+            rgba = pil_img.convert("RGBA")
+            bg = PilImage.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            rgb_img = bg
+        else:
+            rgb_img = pil_img.convert("RGB")
+        buf = io.BytesIO()
+        rgb_img.save(buf, format="JPEG", quality=92, optimize=True)
+        warning_msg = _(
+            "Cover image (%(fmt)s) was automatically converted to JPG (cover.jpg) for Calibre compatibility.",
+            fmt=orig_fmt,
+        )
+        return buf.getvalue(), warning_msg
+
+
 # saves book cover to gdrive or locally
 def save_cover(img, book_path):
-    content_type = img.headers.get('content-type')
+    content_type = (img.headers.get('content-type') or '').split(';', 1)[0].strip().lower()
+    warning_msg = None
 
     if use_IM:
         if content_type not in ('image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/bmp'):
@@ -901,11 +935,28 @@ def save_cover(img, book_path):
                 imgc = Image(blob=img.stream)
             else:
                 imgc = Image(blob=io.BytesIO(img.content))
+            if content_type not in ('image/jpeg', 'image/jpg'):
+                orig_fmt = content_type.split('/')[-1].upper() if '/' in content_type else content_type.upper()
+                warning_msg = _(
+                    "Cover image (%(fmt)s) was automatically converted to JPG (cover.jpg) for Calibre compatibility.",
+                    fmt=orig_fmt,
+                )
             imgc.format = 'jpeg'
             imgc.transform_colorspace("srgb")
             img = imgc
         except (BlobError, MissingDelegateError):
             log.error("Invalid cover file content")
+            return False, _("Invalid cover file content")
+    elif use_PIL:
+        try:
+            if hasattr(img, 'stream'):
+                img.stream.seek(0)
+                raw_bytes = img.stream.read()
+            else:
+                raw_bytes = img.content
+            img, warning_msg = _convert_cover_with_pillow(raw_bytes)
+        except (UnidentifiedImageError, OSError, ValueError) as ex:
+            log.error("Invalid cover file content: %s", ex)
             return False, _("Invalid cover file content")
     else:
         if content_type not in ['image/jpeg', 'image/jpg']:
@@ -919,11 +970,14 @@ def save_cover(img, book_path):
             gd.uploadFileToEbooksFolder(os.path.join(book_path, 'cover.jpg').replace("\\", "/"),
                                         os.path.join(tmp_dir, "uploaded_cover.jpg"))
             log.info("Cover is saved on Google Drive")
-            return True, None
+            return True, warning_msg
         else:
             return False, message
     else:
-        return save_cover_from_filestorage(os.path.join(config.get_book_path(), book_path), "cover.jpg", img)
+        ret, message = save_cover_from_filestorage(os.path.join(config.get_book_path(), book_path), "cover.jpg", img)
+        if ret is True:
+            return True, warning_msg
+        return False, message
 
 
 def do_download_file(book, book_format, client, data, headers):
